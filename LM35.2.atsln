@@ -1,22 +1,128 @@
-﻿
-Microsoft Visual Studio Solution File, Format Version 12.00
-# Atmel Studio Solution File, Format Version 11.00
-VisualStudioVersion = 14.0.23107.0
-MinimumVisualStudioVersion = 10.0.40219.1
-Project("{54F91283-7BC4-4236-8FF9-10F437C3AD48}") = "LM35.2", "LM35.2\LM35.2.cproj", "{DCE6C7E3-EE26-4D79-826B-08594B9AD897}"
-EndProject
-Global
-	GlobalSection(SolutionConfigurationPlatforms) = preSolution
-		Debug|AVR = Debug|AVR
-		Release|AVR = Release|AVR
-	EndGlobalSection
-	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{DCE6C7E3-EE26-4D79-826B-08594B9AD897}.Debug|AVR.ActiveCfg = Debug|AVR
-		{DCE6C7E3-EE26-4D79-826B-08594B9AD897}.Debug|AVR.Build.0 = Debug|AVR
-		{DCE6C7E3-EE26-4D79-826B-08594B9AD897}.Release|AVR.ActiveCfg = Release|AVR
-		{DCE6C7E3-EE26-4D79-826B-08594B9AD897}.Release|AVR.Build.0 = Release|AVR
-	EndGlobalSection
-	GlobalSection(SolutionProperties) = preSolution
-		HideSolutionNode = FALSE
-	EndGlobalSection
-EndGlobal
+#define F_CPU 8000000UL
+#include <avr/io.h>
+#include <util/delay.h>
+#include <stdio.h>
+
+#define LCD_DATA_PORT   PORTC
+#define LCD_DATA_DIR    DDRC
+
+#define LCD_CTRL_PORT   PORTD
+#define LCD_CTRL_DIR    DDRD
+#define RW_PIN          PD5
+#define RS_PIN          PD6
+#define E_PIN           PD7
+
+void UART_Init(unsigned int ubrr) {
+	UBRRH = (unsigned char)(ubrr >> 8);
+	UBRRL = (unsigned char)ubrr;
+	UCSRB = (1 << TXEN) | (1 << RXEN);
+	UCSRC = (1 << URSEL) | (1 << UCSZ1) | (1 << UCSZ0);
+}
+
+void UART_TxChar(char data) {
+	while (!(UCSRA & (1 << UDRE)));
+	UDR = data;
+}
+
+void UART_TxString(char *str) {
+	while (*str) {
+		UART_TxChar(*str++);
+	}
+}
+
+void lcd_enable_pulse(void) {
+	LCD_CTRL_PORT |= (1 << E_PIN);
+	_delay_us(2);
+	LCD_CTRL_PORT &= ~(1 << E_PIN);
+	_delay_ms(2);
+}
+
+void lcd_command(unsigned char cmd) {
+	LCD_CTRL_PORT &= ~(1 << RS_PIN);
+	LCD_DATA_PORT = cmd;
+	lcd_enable_pulse();
+}
+
+void lcd_char(unsigned char data) {
+	LCD_CTRL_PORT |= (1 << RS_PIN);
+	LCD_DATA_PORT = data;
+	lcd_enable_pulse();
+}
+
+void lcd_init(void) {
+	LCD_DATA_DIR = 0xFF;
+	LCD_CTRL_DIR |= (1 << RW_PIN) | (1 << RS_PIN) | (1 << E_PIN);
+	
+	LCD_CTRL_PORT &= ~(1 << RW_PIN);
+	
+	_delay_ms(50);
+	
+	lcd_command(0x38);
+	_delay_ms(5);
+	lcd_command(0x38);
+	_delay_us(150);
+	lcd_command(0x38);
+	
+	lcd_command(0x0C);
+	lcd_command(0x06);
+	lcd_command(0x01);
+	_delay_ms(2);
+}
+
+void lcd_puts(char *str) {
+	while (*str) {
+		lcd_char(*str++);
+	}
+}
+
+void lcd_gotoxy(unsigned char x, unsigned char y) {
+	unsigned char first_char_adr[] = {0x80, 0xC0};
+	lcd_command(first_char_adr[y] + x);
+}
+
+void ADC_Init(void) {
+	ADMUX = (1 << REFS0);
+	ADCSRA = (1 << ADEN) | (1 << ADPS2) | (1 << ADPS1);
+}
+
+uint16_t ADC_Read(uint8_t channel) {
+	ADMUX = (ADMUX & 0xE0) | (channel & 0x1F);
+	ADCSRA |= (1 << ADSC);
+	while (ADCSRA & (1 << ADSC));
+	return ADC;
+}
+
+int main(void) {
+	MCUCSR = (1 << JTD);
+	MCUCSR = (1 << JTD);
+
+	uint16_t adc_value;
+	int nhiet_do;
+	char buffer[32];
+
+	lcd_init();
+	ADC_Init();
+	
+	UART_Init(51);
+	
+	lcd_gotoxy(0, 0);
+	lcd_puts("Nhiet Do LM35:");
+
+	while (1) {
+		adc_value = ADC_Read(0);
+		
+		nhiet_do = ((adc_value * 500.0) / 1023.0);
+		
+		if (nhiet_do < 0) {
+			nhiet_do = 0;
+		}
+
+		lcd_gotoxy(0, 1);
+		sprintf(buffer, "Temp: %d *C    ", nhiet_do);
+		lcd_puts(buffer);
+		
+		sprintf(buffer, "Nhiet do: %d *C\r\n", nhiet_do);
+		UART_TxString(buffer);
+		_delay_ms(500);
+	}
+}
